@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unilever – Rapports de vente</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{color-scheme:light;--ink:#2a1a24;--muted:#6f5a66;--line:#e6d3de;--bg:#fbf6f9;--card:#fff;--a:#b3123f;--b:#c2188a}
+*{box-sizing:border-box}
+body{margin:0;font-family:Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);padding:24px 16px}
+main{max-width:760px;margin:0 auto}
+h1{font-size:1.5rem;margin:0 0 20px;text-align:center}
+.menu{display:grid;gap:14px}
+.btn{border:0;border-radius:4px;padding:14px;font-size:1.05rem;font-weight:600;letter-spacing:.04em;color:#fff;cursor:pointer;background:linear-gradient(90deg,var(--a),var(--b));box-shadow:0 3px 6px rgba(0,0,0,.25)}
+.btn:nth-child(2){opacity:.97}.btn:nth-child(4){opacity:.94}.btn:nth-child(6){opacity:.9}
+.btn:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #222;outline-offset:2px}
+.back{background:none;border:0;color:var(--a);font-size:1rem;cursor:pointer;padding:0 0 12px;font-weight:600}
+.view{display:none}.view.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+label{display:block;font-weight:600;margin:10px 0 4px}
+select,input[type=file]{width:100%;padding:9px;border:1px solid var(--line);border-radius:6px;background:#fff;font-size:1rem}
+.msg{margin:8px 0 0;color:var(--muted);font-size:.95rem}
+.ok{color:#14702f}.err{color:#b3123f}
+.map{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+details summary{cursor:pointer;font-weight:600;margin-top:12px}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;margin-top:8px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}
+th{background:#f6e7ef}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tfoot td{font-weight:700;border-top:2px solid var(--a)}
+</style>
+</head>
+<body>
+<main>
+<h1>Unilever – Rapports de vente</h1>
+
+<section id="home" class="view on">
+  <div class="menu">
+    <button class="btn" data-go="config">Import Config File</button>
+    <button class="btn" data-go="vendeur">Vente par vendeur</button>
+    <button class="btn" data-go="client">Vente par client</button>
+    <button class="btn" data-go="soon">Vérification de stock</button>
+    <button class="btn" data-go="soon">Les achats</button>
+    <button class="btn" data-go="soon">Les chargements</button>
+  </div>
+</section>
+
+<section id="config" class="view">
+  <button class="back" data-go="home">← Retour</button>
+  <div class="card">
+    <label for="cfgFile">Fichier des vendeurs (Excel ou CSV, noms dans la 1ère colonne)</label>
+    <input type="file" id="cfgFile" accept=".xlsx,.xls,.csv">
+    <p class="msg" id="cfgMsg"></p>
+  </div>
+</section>
+
+<section id="soon" class="view">
+  <button class="back" data-go="home">← Retour</button>
+  <div class="card"><p>Cette page sera ajoutée bientôt.</p></div>
+</section>
+
+<section id="vendeur" class="view">
+  <button class="back" data-go="home">← Retour</button>
+  <div class="slot"></div>
+  <div class="card">
+    <label for="selV">Vendeur</label>
+    <select id="selV"></select>
+  </div>
+  <div class="card">
+    <button class="btn" id="dlSingle" style="width:100%">Download Single Files</button>
+    <p class="msg" id="dlMsg">Un fichier Excel par vendeur au format ERP (ou seulement le vendeur choisi ci-dessus).</p>
+  </div>
+  <div class="card wrap" id="outV"></div>
+</section>
+
+<section id="client" class="view">
+  <button class="back" data-go="home">← Retour</button>
+  <div class="slot"></div>
+  <div class="card">
+    <label for="selV2">Vendeur</label>
+    <select id="selV2"></select>
+    <label for="selC">Client</label>
+    <select id="selC"></select>
+  </div>
+  <div class="card wrap" id="outC"></div>
+</section>
+
+<div id="data" class="card">
+  <label for="dataFile">Fichier U report (Excel)</label>
+  <input type="file" id="dataFile" accept=".xlsx,.xls,.csv">
+  <p class="msg" id="dataMsg">Aucun fichier chargé.</p>
+  <details id="mapBox" hidden>
+    <summary>Colonnes détectées (modifier si besoin)</summary>
+    <div class="map" id="mapSel"></div>
+  </details>
+</div>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const norm=s=>String(s==null?'':s).trim().toLowerCase().replace(/\s+/g,' ');
+const num=v=>{if(typeof v==='number')return v;const n=parseFloat(String(v).replace(/\s/g,'').replace(',','.'));return isNaN(n)?0:n};
+const fmt=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2});
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const FIELDS=[['seller','Vendeur',/SALESMAN_NAME|vendeur/i],
+ ['client','Client',/CUSTOMER_NAME|client/i],
+ ['code','Code article',/ITEM_CODE|code article/i],
+ ['product','Produit',/ITEM_NAME|produit|article/i],
+ ['qty','Cartons',/QTY_IN_CRT|carton/i],
+ ['pcs','Pièces',/QTY_IN_PIECE|pi[eè]ce/i],
+ ['amount','Montant (net)',/NET_VALUE|montant/i],
+ ['status','Statut',/ORDER_STATUS|statut/i]];
+let sellers=[],headers=[],rows=[],map={};
+try{sellers=JSON.parse(localStorage.getItem('sellers')||'[]')}catch(e){}
+if(sellers.length)$('cfgMsg').textContent=sellers.length+' vendeurs enregistrés.';
+
+function go(id){
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===id));
+  const slot=document.querySelector('#'+id+' .slot');
+  if(slot)slot.appendChild($('data'));
+  if(id==='vendeur'||id==='client')fillSellers();
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)go(b.dataset.go)});
+
+async function readSheet(file){
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});
+}
+
+$('cfgFile').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const a=await readSheet(f);
+    let names=a.map(r=>String(r[0]).trim()).filter(Boolean);
+    if(names.length&&/^(vendeur|nom|seller|name|commercial)/i.test(names[0]))names.shift();
+    sellers=[...new Set(names)];
+    localStorage.setItem('sellers',JSON.stringify(sellers));
+    $('cfgMsg').className='msg ok';
+    $('cfgMsg').textContent=sellers.length+' vendeurs importés.';
+  }catch(err){$('cfgMsg').className='msg err';$('cfgMsg').textContent='Fichier illisible.'}
+});
+
+$('dataFile').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const a=await readSheet(f);
+    const hi=a.findIndex(r=>r.filter(c=>c!=='').length>=3);
+    if(hi<0)throw 0;
+    headers=a[hi].map(String);
+    rows=a.slice(hi+1).filter(r=>r.some(c=>c!=='')&&String(r[0]).trim()!=='(blank)'&&!/total/i.test(String(r[0])+String(r[1]))).map(r=>{const o={};headers.forEach((h,i)=>o[h]=r[i]);return o});
+    ['SALESMAN_NAME','CUSTOMER_NAME'].forEach(h=>{if(!headers.includes(h))return;let last='';rows.forEach(r=>{if(r[h]===''||r[h]==null)r[h]=last;else last=r[h]})});
+    map={};
+    FIELDS.forEach(([k,,re])=>{map[k]=headers.find(h=>re.test(h))||''});
+    buildMap();
+    $('dataMsg').className='msg ok';
+    $('dataMsg').textContent=rows.length+' lignes chargées.';
+    $('mapBox').hidden=false;
+    refresh();
+  }catch(err){$('dataMsg').className='msg err';$('dataMsg').textContent='Fichier illisible. Vérifiez qu’il contient un tableau avec des en-têtes.'}
+});
+
+function buildMap(){
+  $('mapSel').innerHTML=FIELDS.map(([k,l])=>'<div><label for="m_'+k+'">'+l+'</label><select id="m_'+k+'"><option value="">—</option>'+
+    headers.map(h=>'<option'+(h===map[k]?' selected':'')+'>'+esc(h)+'</option>').join('')+'</select></div>').join('');
+  FIELDS.forEach(([k])=>$('m_'+k).addEventListener('change',e=>{map[k]=e.target.value;refresh()}));
+}
+
+const sellerOf=r=>norm(r[map.seller]);
+function sellerList(){
+  if(sellers.length)return sellers;
+  return map.seller?[...new Set(rows.map(r=>String(r[map.seller]).trim()).filter(Boolean))].sort():[];
+}
+function opts(list,ph){return '<option value="">'+ph+'</option>'+list.map(s=>'<option>'+esc(s)+'</option>').join('')}
+function fillSellers(){
+  const l=sellerList(),keep=[$('selV').value,$('selV2').value];
+  $('selV').innerHTML=opts(l,'Tous les vendeurs');
+  $('selV2').innerHTML=opts(l,'Choisir un vendeur');
+  $('selV').value=keep[0];$('selV2').value=keep[1];
+  fillClients();renderV();renderC();
+}
+function fillClients(){
+  const v=norm($('selV2').value),keep=$('selC').value;
+  const cl=(map.client&&v)?[...new Set(rows.filter(r=>sellerOf(r)===v).map(r=>String(r[map.client]).trim()).filter(Boolean))].sort():[];
+  $('selC').innerHTML=opts(cl,'Choisir un client');
+  $('selC').value=keep;
+}
+function refresh(){fillSellers()}
+
+function group(list,key){
+  const m=new Map();
+  list.forEach(r=>{const k=String(r[key]).trim()||'(vide)';const g=m.get(k)||{q:0,p:0,a:0};g.q+=num(r[map.qty]);g.p+=num(r[map.pcs]);g.a+=num(r[map.amount]);m.set(k,g)});
+  return [...m.entries()].sort((x,y)=>y[1].a-x[1].a||y[1].q-x[1].q);
+}
+function table(first,items,extra){
+  if(!items.length)return '<p class="msg">Aucune vente trouvée.</p>';
+  const cols=[['q','Cartons','qty'],['p','Pièces','pcs'],['a','Montant','amount']].filter(c=>map[c[2]]);
+  const tot=k=>fmt(items.reduce((s,i)=>s+i[1][k],0));
+  return '<table><thead><tr><th>'+first+'</th>'+cols.map(c=>'<th class="n">'+c[1]+'</th>').join('')+(extra?'<th class="n">Statut</th>':'')+'</tr></thead><tbody>'+
+   items.map(([k,g])=>'<tr><td>'+esc(k)+'</td>'+cols.map(c=>'<td class="n">'+fmt(g[c[0]])+'</td>').join('')+(extra?'<td class="n">'+esc(extra.get(k)||'')+'</td>':'')+'</tr>').join('')+
+   '</tbody><tfoot><tr><td>Total</td>'+cols.map(c=>'<td class="n">'+tot(c[0])+'</td>').join('')+(extra?'<td></td>':'')+'</tr></tfoot></table>';
+}
+function need(){
+  if(!rows.length)return 'Chargez d’abord le fichier U report.';
+  if(!map.seller)return 'Choisissez la colonne « Vendeur » dans les colonnes détectées.';
+  return '';
+}
+function renderV(){
+  const n=need(),o=$('outV');
+  if(n){o.innerHTML='<p class="msg">'+n+'</p>';return}
+  const v=norm($('selV').value);
+  if(!v){
+    let items=group(rows,map.seller);
+    if(sellers.length){const set=new Set(sellers.map(norm));const f=items.filter(([k])=>set.has(norm(k)));if(f.length)items=f}
+    let st=null;
+    if(map.status){const m=new Map();rows.forEach(r=>{const k=String(r[map.seller]).trim()||'(vide)';(m.get(k)||m.set(k,new Set()).get(k)).add(String(r[map.status]).trim())});st=new Map([...m].map(([k,v])=>[k,[...v].sort().join(', ')]))}
+    o.innerHTML=table('Vendeur',items,st);
+  }else{
+    if(!map.product){o.innerHTML='<p class="msg">Choisissez la colonne « Produit ».</p>';return}
+    o.innerHTML=table('Produit',group(rows.filter(r=>sellerOf(r)===v),map.product));
+  }
+}
+function renderC(){
+  const n=need(),o=$('outC');
+  if(n){o.innerHTML='<p class="msg">'+n+'</p>';return}
+  if(!map.client||!map.product){o.innerHTML='<p class="msg">Choisissez les colonnes « Client » et « Produit ».</p>';return}
+  const v=norm($('selV2').value),c=norm($('selC').value);
+  if(!v||!c){o.innerHTML='<p class="msg">Choisissez un vendeur puis un client.</p>';return}
+  o.innerHTML=table('Produit',group(rows.filter(r=>sellerOf(r)===v&&norm(r[map.client])===c),map.product));
+}
+$('selV').addEventListener('change',renderV);
+function erpRows(list){
+  const m=new Map();
+  list.forEach(r=>{
+    const net=num(r[map.amount]),free=Math.abs(net)<0.005,code=String(r[map.code]).trim(),k=code+'|'+free;
+    const g=m.get(k)||{code,name:String(r[map.product]).trim(),free,q:0,net:0};
+    g.q+=num(r[map.pcs]);g.net+=net;m.set(k,g);
+  });
+  const r2=x=>Math.round(x*100)/100;
+  return [...m.values()].sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:(b.free-a.free)).map(g=>[
+    isFinite(g.code)&&g.code!==''?Number(g.code):g.code,g.name,null,g.q,
+    g.free?0.001:(g.q?r2(g.net/g.q):0),r2(g.net)]);
+}
+$('dlSingle').addEventListener('click',async()=>{
+  const n=need(),msg=$('dlMsg');
+  if(n){msg.className='msg err';msg.textContent=n;return}
+  if(!map.code||!map.product||!map.pcs||!map.amount){msg.className='msg err';msg.textContent='Vérifiez les colonnes : Code article, Produit, Pièces et Montant.';return}
+  const sel=norm($('selV').value),by=new Map();
+  rows.forEach(r=>{const k=sellerOf(r);if(!k)return;(by.get(k)||by.set(k,[]).get(k)).push(r)});
+  let keys=[...by.keys()];
+  if(sel)keys=keys.filter(k=>k===sel);
+  else if(sellers.length){const set=new Set(sellers.map(norm));const f=keys.filter(k=>set.has(k));if(f.length)keys=f}
+  if(!keys.length){msg.className='msg err';msg.textContent='Aucune vente pour ce vendeur.';return}
+  for(const k of keys){
+    const list=by.get(k),name=String(list[0][map.seller]).trim().replace(/[\\/:*?"<>|]/g,'_').replace(/\s+/g,'_');
+    const aoa=[['Code Article','Article','Quantité conditionnée','Quantité','Prix unitaire','Soustotal'],...erpRows(list)];
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),'Feuil1');
+    XLSX.writeFile(wb,name+'.xlsx');
+    await new Promise(r=>setTimeout(r,400));
+  }
+  msg.className='msg ok';msg.textContent=keys.length+' fichier(s) téléchargé(s).';
+});
+$('selV2').addEventListener('change',()=>{fillClients();renderC()});
+$('selC').addEventListener('change',renderC);
+</script>
+</body>
+</html>
